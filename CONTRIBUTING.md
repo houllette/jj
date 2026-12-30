@@ -61,10 +61,10 @@ Use a disposable container with an init process when testing child cleanup.
 
 ## Compatibility and release gate
 
-The repository currently points to [houllette/jj](https://github.com/houllette/jj).
-The proposed Hex application is `jj`. A public package lookup returned no
-entry on 30 December 2026. A lookup neither reserves a name nor establishes
-ownership.
+The [jj package](https://hex.pm/packages/jj) is published from
+[houllette/jj](https://github.com/houllette/jj). Use the Hex dependency
+in the [installation instructions](README.md#installation) for consumers
+and a checkout of this repository to develop the adapter.
 
 Before any release, confirm the Hex name, repository and package owners,
 security reporting route, MIT attribution, exact supported matrix and
