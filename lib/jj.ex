@@ -44,6 +44,10 @@ defmodule JJ do
   backing repository. `colocate: true` explicitly allows creating or adopting
   a Git checkout, which may import files and refs during initialization.
 
+  On success the adapter records a random local generation in
+  `.jj/repo/jj-elixir-id`. Preserve that file with the workspace. It never
+  writes to this file during `open/2`, a read or a history rewrite.
+
   Accepts the options of `open/2`. A failed initialization may leave files.
   There is no automatic cleanup or retry. Colocated and non-bare stores are
   read-only after initialization.

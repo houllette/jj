@@ -2,8 +2,12 @@ defmodule JJ.Repository do
   @moduledoc """
   Immutable local workspace handle returned by `JJ.open/2` and `JJ.init/2`.
 
-  `id` identifies the physical store on this machine. Moving or replacing it
-  can invalidate the handle. `backing` distinguishes an internal Git store,
+  `id` is an opaque local scope for this workspace and its physical stores.
+  Replacing a directory or its generation marker invalidates the handle.
+  Stores without a marker use the resolved workspace root and filesystem
+  identities. Do not reuse their handles after deleting the workspace.
+
+  `backing` distinguishes an internal Git store,
   an external Git store, and a colocated checkout. Only bare, isolated stores
   are writable through this adapter. Handles are safe to inspect.
   """

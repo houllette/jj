@@ -4,6 +4,25 @@ defmodule JJ.Internal.Identity do
   alias JJ.Internal.Result
   alias JJ.Repository
 
+  # A device/inode tuple can be recycled immediately after rm -rf. Only
+  # init owns a new metadata directory. Opening an existing store stays read-only.
+  @marker ".jj/repo/jj-elixir-id"
+
+  @doc "Assigns a stable local generation once, after verifying a newly initialized store."
+  @spec initialize(Repository.t()) :: JJ.result(Repository.t())
+  def initialize(repo) do
+    marker = Path.join(repo.root, @marker)
+    nonce = :crypto.strong_rand_bytes(32)
+
+    with :ok <- File.write(marker, nonce, [:exclusive, :sync]),
+         {:ok, ^nonce} <- generation(repo.root),
+         {:ok, id} <- read(repo) do
+      {:ok, %{repo | id: id}}
+    else
+      _ -> Result.error(:init, :unsafe_destination, :after, outcome: :applied)
+    end
+  end
+
   @doc "Binds the primary workspace and both store directories to local filesystem identities."
   @spec read(Repository.t()) :: {:ok, binary()} | {:error, JJ.Error.t()}
   def read(repo) do
@@ -15,8 +34,10 @@ defmodule JJ.Internal.Identity do
          {:ok, workspace} <- directory(repo.root),
          {:ok, jj} <- directory(Path.dirname(store)),
          {:ok, git} <- directory(repo.git_dir),
-         {:ok, ^git} <- directory(Path.expand(target, store)) do
-      {:ok, :erlang.term_to_binary({workspace, jj, git})}
+         {:ok, ^git} <- directory(Path.expand(target, store)),
+         {:ok, scope} <- generation(repo.root) do
+      binding = :erlang.term_to_binary({workspace, jj, git, scope})
+      {:ok, :crypto.hash(:sha256, binding)}
     else
       _ -> Result.error(:open, :not_repository)
     end
@@ -37,6 +58,16 @@ defmodule JJ.Internal.Identity do
     case directory(left) do
       {:ok, id} -> directory(right) == {:ok, id}
       _ -> false
+    end
+  end
+
+  defp generation(root) do
+    marker = Path.join(root, @marker)
+
+    case File.lstat(marker) do
+      {:error, :enoent} -> {:ok, {:unmarked, root}}
+      {:ok, %{type: :regular, size: 32}} -> File.read(marker)
+      _ -> :error
     end
   end
 
