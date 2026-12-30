@@ -1,4 +1,4 @@
-defmodule ExJujutsu do
+defmodule JJ do
   @moduledoc """
   Elixir interface to Jujutsu's `jj` command-line client.
   """
