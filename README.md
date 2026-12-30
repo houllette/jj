@@ -1,8 +1,8 @@
-# ExJujutsu
+# JJ
 
-ExJujutsu is the starting point for an Elixir library that will expose
+JJ is the starting point for an Elixir library that will expose
 repository and revision operations backed by the [Jujutsu CLI][jujutsu].
-The initial skeleton exposes `ExJujutsu.executable/0` to locate `jj` on
+The initial skeleton exposes `JJ.executable/0` to locate `jj` on
 `PATH`. Command wrappers will be added as the API takes shape.
 
 [jujutsu]: https://jj-vcs.github.io/jj/latest/

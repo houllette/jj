@@ -1,4 +1,4 @@
-defmodule ExJujutsuTest do
+defmodule JJTest do
   use ExUnit.Case, async: false
 
   @moduletag :tmp_dir
@@ -15,10 +15,10 @@ defmodule ExJujutsuTest do
     File.write!(executable, "#!/bin/sh\n")
     File.chmod!(executable, 0o755)
 
-    assert ExJujutsu.executable() == executable
+    assert JJ.executable() == executable
   end
 
   test "returns nil when jj is unavailable" do
-    assert ExJujutsu.executable() == nil
+    assert JJ.executable() == nil
   end
 end
