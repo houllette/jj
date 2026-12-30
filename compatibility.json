@@ -1,0 +1,22 @@
+{
+  "jj": {
+    "version": "0.48.0",
+    "revision": "7c41378fabc3603d72c4b77fc3ab77cc0aab1412",
+    "documentation": "https://docs.jj-vcs.dev/v0.48.0/",
+    "asset_sha256": {
+      "aarch64-apple-darwin": "b07c08bb399066b4997322f368a2b55c0cac904e20027a2cd8ba0dbbcca65ede",
+      "aarch64-unknown-linux-musl": "70e76772b37f5ef6bab8f896958b9bff9c9ace880b7219f7ca22a31887603dd9",
+      "x86_64-unknown-linux-musl": "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e"
+    }
+  },
+  "git": {
+    "version": "2.56.1",
+    "source_tar_xz_sha256": "f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f",
+    "object_format": "sha1"
+  },
+  "elixir": "1.20.5",
+  "otp": "29.2",
+  "hex": "2.8.0",
+  "ex_cmd": "0.18.0",
+  "detached": false
+}

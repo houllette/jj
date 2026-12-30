@@ -10,9 +10,13 @@ permissions:
   contents: read
 
 jobs:
-  plumbline:
-    name: Plumbline
-    runs-on: ubuntu-24.04
+  compatibility:
+    name: Plumbline · ${{ matrix.runner }} · jj 0.48.0 · Git 2.56.1
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +27,15 @@ jobs:
           version-type: strict
           elixir-version: "1.20.5"
           otp-version: "29.2"
-      - run: mix deps.get
+          install-hex: false
+          install-rebar: false
+      - run: mix local.hex 2.8.0 --force
+      - name: Build pinned tools in a temporary prefix
+        run: |
+          bash ci/install-tools.sh "$RUNNER_TEMP/compat"
+          echo "$RUNNER_TEMP/compat/bin" >> "$GITHUB_PATH"
+      - run: mix deps.get --check-locked
+      - run: mix format --check-formatted examples/*.exs bench/*.exs
       - name: Run Plumbline
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -33,3 +45,17 @@ jobs:
             git show "$BASE_SHA:test/plumbline/standard.lock" > "$PLUMBLINE_BASE_LOCK"
           fi
           mix plumbline.ci
+      - run: mix docs --warnings-as-errors
+      - run: bash ci/consumer.sh
+
+  # Branch protection requires this exact check name across matrix changes.
+  plumbline:
+    name: Plumbline
+    needs: compatibility
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all compatibility jobs to pass
+        env:
+          RESULT: ${{ needs.compatibility.result }}
+        run: test "$RESULT" = success
