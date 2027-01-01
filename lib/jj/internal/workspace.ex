@@ -92,7 +92,7 @@ defmodule JJ.Internal.Workspace do
     case discover(repo) do
       {:ok, handle} ->
         if Identity.same?(target, handle.git_dir),
-          do: {:ok, handle},
+          do: Identity.initialize(handle),
           else: Result.error(:init, :unsafe_destination, :after, outcome: :applied)
 
       {:error, error} ->

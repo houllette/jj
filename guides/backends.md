@@ -38,6 +38,29 @@ establishes attribution. A successful no-op retains the initial operation.
 This check cannot prevent interference from another writer. If the process
 ends ambiguously, the adapter reports the available evidence without retrying.
 
+## Workspace identity and disposal
+
+Device and inode numbers may be reused immediately after a workspace is
+deleted. On successful initialization, `JJ.init/2` creates the
+32-byte `.jj/repo/jj-elixir-id` file once. The handle binds that generation
+to the observed workspace, jj and Git directories. Reopening the same store
+preserves the binding. Reinitializing a disposable workspace gives the new
+store a distinct binding even if all three directories reuse their old inodes.
+Keep this file with the workspace. It is local metadata, outside Git history.
+
+Initialization rechecks the directories before creating the marker and
+verifies them together with its contents afterward. These checks are not
+atomic. Keep exclusive ownership until initialization returns. A failed
+check after jj creates the store can leave files behind.
+
+`JJ.open/2` leaves unmarked workspaces untouched, including those created
+by the jj CLI or by JJ 0.1.0 from Hex. For those workspaces the resolved
+root path and filesystem identities provide a best-effort scope. Discard
+those handles before removing a store.
+Treat the ID as opaque, keep exclusive ownership during mutation, and reopen
+handles across adapter upgrades. To rebind a saved operation to a known
+workspace, use `JJ.OperationId.parse/2` and verify it with `JJ.Operation.at/2`.
+
 ## Adding a jj-lib implementation
 
 The intended next candidate is a Rust implementation using jj-lib. A NIF can
