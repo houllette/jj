@@ -7,6 +7,32 @@ defmodule JJ.RepositoryIdentityTest do
 
   @moduletag :tmp_dir
 
+  test "initialization rejects a workspace replaced during discovery", %{
+    tmp_dir: dir
+  } do
+    path = Path.join(dir, "workspace")
+    F.run!(F.jj_path(), ["git", "init", "--no-colocate", Path.join(dir, "replacement")])
+
+    # Let discovery inspect the original workspace, then replace it before
+    # the adapter receives the successful operation record.
+    proxy =
+      F.proxy(dir, F.jj_path(), ~S"""
+      case " $* " in
+        *" operation log "*)
+          "$real" "$@" || exit 1
+          cd .. && mv workspace retired && mv replacement workspace
+          exit $? ;;
+      esac
+      """)
+
+    assert {:error,
+            %{operation: :init, category: :unsafe_destination, phase: :after, outcome: :applied}} =
+             JJ.init(path, F.options(executable: proxy))
+
+    refute File.exists?(Path.join(path, ".jj/repo/jj-elixir-id"))
+    assert {:ok, _} = JJ.open(path, F.options())
+  end
+
   test "a retired handle cannot read the next workspace at the same location", %{tmp_dir: dir} do
     path = Path.join(dir, "disposable")
     assert {:ok, old} = JJ.init(path, F.options())
@@ -35,6 +61,13 @@ defmodule JJ.RepositoryIdentityTest do
     refute repo.id == next.id
     assert {:error, %{category: :not_repository}} = Operation.current(repo)
     assert {:error, %{category: :stale_operation}} = Operation.at(next, op)
+
+    assert {:error, %{category: :not_repository, phase: :before, outcome: :unchanged}} =
+             JJ.Git.import_refs(repo)
+
+    assert {:error, %{category: :stale_operation, phase: :before, outcome: :unchanged}} =
+             JJ.Git.import_refs(next, expected_operation: op)
+
     assert {:ok, current} = Operation.current(next)
     assert op.value == current.value
   end
@@ -50,7 +83,17 @@ defmodule JJ.RepositoryIdentityTest do
              Identity.initialize(repo)
 
     assert File.read!(marker) == previous
-    File.write!(marker, "truncated")
+
+    for bytes <- ["truncated", previous <> <<0>>] do
+      File.write!(marker, bytes)
+      assert {:error, %{category: :not_repository}} = JJ.open(repo.root, F.options())
+      assert {:error, %{category: :not_repository}} = Operation.current(repo)
+    end
+
+    File.rm!(marker)
+    copy = Path.join(dir, "copy")
+    File.write!(copy, previous)
+    File.ln_s!(copy, marker)
     assert {:error, %{category: :not_repository}} = JJ.open(repo.root, F.options())
     assert {:error, %{category: :not_repository}} = Operation.current(repo)
   end
@@ -63,5 +106,20 @@ defmodule JJ.RepositoryIdentityTest do
     assert {:ok, ^repo} = JJ.open(path, F.options())
     assert {:ok, _} = Operation.current(repo)
     refute File.exists?(marker)
+  end
+
+  test "a marker created after discovery survives an attempted initialization", %{tmp_dir: dir} do
+    path = Path.join(dir, "external")
+    F.run!(F.jj_path(), ["git", "init", "--no-colocate", path])
+    assert {:ok, unmarked} = JJ.open(path, F.options())
+    marker = Path.join(path, ".jj/repo/jj-elixir-id")
+    previous = :crypto.strong_rand_bytes(32)
+    File.write!(marker, previous)
+
+    assert {:error, %{category: :unsafe_destination, phase: :after, outcome: :applied}} =
+             Identity.initialize(unmarked)
+
+    assert File.read!(marker) == previous
+    assert {:error, %{category: :not_repository}} = Operation.current(unmarked)
   end
 end

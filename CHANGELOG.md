@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+`JJ.init/2` now records a local generation in `.jj/repo/jj-elixir-id`.
+Reusing a path for a new workspace invalidates old handles and pinned views
+even when the filesystem reuses directory identifiers. Reopen handles after
+upgrading. `JJ.open/2` leaves older and externally created workspaces
+unmarked, so discard their handles before deleting them.
+
 ## [0.1.0](https://hex.pm/packages/jj/0.1.0) · 2026-12-30
 
 The initial local adapter supports jj 0.48.0 with Git 2.56.1 on SHA-1 stores.

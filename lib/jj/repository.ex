@@ -3,7 +3,7 @@ defmodule JJ.Repository do
   Immutable local workspace handle returned by `JJ.open/2` and `JJ.init/2`.
 
   `id` is an opaque local scope for this workspace and its physical stores.
-  Replacing a directory or its generation marker invalidates the handle.
+  A change to a directory identity or the stored generation invalidates the handle.
   Stores without a marker use the resolved workspace root and filesystem
   identities. Do not reuse their handles after deleting the workspace.
 
