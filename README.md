@@ -5,13 +5,13 @@ operations on Git-backed repositories. Capture a view, inspect a revision and
 its conflicts, replay a change, then check exactly which Git refs moved.
 You own the workspace and decide when to write.
 
-## Using this checkout
+## Installation
 
-The proposed Hex name is `jj` and the public namespace is `JJ`. This is an
-unreleased MIT-licensed project. Use a local Mix dependency for now.
+Add [`jj`](https://hex.pm/packages/jj) to the dependencies in `mix.exs`
+and run `mix deps.get`. The public Elixir namespace is `JJ`.
 
 ```elixir
-{:jj, path: "../ex_jujutsu"}
+{:jj, "~> 0.1.0"}
 ```
 
 Provide the following tools independently of the package.
@@ -34,8 +34,9 @@ build directory. It never downloads jj or Git or changes global settings.
 The fixture suite has run on macOS 27.2.1 arm64 and Debian trixie arm64
 and x86-64 (emulated). CI targets Ubuntu 24.04 arm64 and x86-64.
 Windows, other jj and Git versions, SHA-256, secondary workspaces and
-detached writes are outside the tested scope. The source checkout contains
-exact versions and checksums in `compatibility.json`.
+detached writes are outside the tested scope. The Hex package includes
+exact versions and checksums in `compatibility.json`. With Mix’s default
+dependency directory, see `deps/jj/compatibility.json`.
 
 ## Read a frozen view
 
