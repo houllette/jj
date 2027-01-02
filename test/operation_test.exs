@@ -1,5 +1,7 @@
 defmodule JJ.OperationTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: true, parameterize: [%{backend: :native}, %{backend: :cli}]
+
+  setup {JJ.TestFixture, :use_backend}
 
   alias JJ.{Bookmark, ChangeId, CommitId, Git, Operation, OperationId, Revision, Revset}
   alias JJ.TestFixture, as: F
@@ -13,7 +15,7 @@ defmodule JJ.OperationTest do
     repo = F.repo(dir)
     assert repo.backing == :internal
     assert repo.version == "0.48.0"
-    assert repo.git_version == "2.56.1"
+    assert repo.git_version == if(repo.backend == JJ.Internal.CLI, do: "2.56.1", else: nil)
     assert JJ.capabilities(repo).pinned_reads
     refute JJ.capabilities(repo).detached
     refute inspect(repo) =~ repo.root
@@ -63,12 +65,16 @@ defmodule JJ.OperationTest do
     tmp_dir: dir
   } do
     missing = Path.join(dir, "absent")
-    assert {:error, %{category: :executable_missing}} = JJ.open(dir, executable: missing)
 
     assert {:error, %{category: :executable_missing}} =
-             JJ.init(missing, F.options(git_executable: missing))
+             JJ.open(dir, backend: :cli, executable: missing)
 
-    assert {:error, %{category: :unsupported_version}} = JJ.open(dir, executable: "/bin/echo")
+    assert {:error, %{category: :executable_missing}} =
+             JJ.init(missing, F.options(backend: :cli, git_executable: missing))
+
+    assert {:error, %{category: :unsupported_version}} =
+             JJ.open(dir, backend: :cli, executable: "/bin/echo")
+
     assert {:error, %{category: :not_repository}} = JJ.open(missing, F.options())
     refute File.exists?(missing)
     assert {:error, %{category: :not_repository}} = JJ.init(missing, F.options(git_repo: missing))
@@ -82,7 +88,12 @@ defmodule JJ.OperationTest do
           [author: {"name\nother", "invalid"}],
           [author: {"name", "<invalid>"}],
           [author: {"  ", "invalid"}],
-          [executable: ""],
+          [backend: :other],
+          [backend: :cli, backend: :native],
+          [backend: :native, backend: :cli],
+          [backend: :cli, executable: ""],
+          [executable: "jj"],
+          [backend: :native, git_executable: "git"],
           [timeout: 0],
           [max_output: -1],
           [max_records: 0],
@@ -128,8 +139,6 @@ defmodule JJ.OperationTest do
              Git.import_refs(writable)
 
     assert {:ok, ^op} = Operation.current(writable)
-    broken = F.proxy_git(writable, "exit 19")
-    assert {:error, %{category: :not_repository, phase: :before}} = Git.import_refs(broken)
   end
 
   test "initialization refuses to adopt, replace, or follow a destination symlink", %{

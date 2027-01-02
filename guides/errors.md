@@ -8,13 +8,14 @@ read can fail with the name of the read that failed.
 | Outcome | Interpretation |
 | --- | --- |
 | `:unchanged` | This request did not write, or a verified no-op left the observed graph unchanged. A concurrent writer may still exist. |
-| `:applied` | The write took effect. Later verification or the command itself reported a problem. |
+| `:applied` | The write took effect. The backend or a later verification step reported a problem. |
 | `:unknown` | A write could have taken effect. The observed operation cannot be attributed conclusively or Git effects are uncertain. |
 
 Reads use `:unchanged`. For a mutation, preserve the error before inspecting
 the workspace. Retain both `before_operation` and `after_operation` when
 present. Never infer that Git refs are unchanged from equality of jj operation
-IDs. A process interruption can occur between ref updates.
+IDs. An interruption can occur between ref updates. An unpublished jj
+transaction can also leave objects or private retention refs on disk.
 
 ```elixir
 case JJ.rebase(repo, selection, onto: target, expected_operation: start) do
@@ -39,15 +40,34 @@ rollback, ref repair or operation reconciliation.
 
 | Category | Next inspection |
 | --- | --- |
-| `:executable_missing`, `:unsupported_version`, `:unsupported_capability` | Check the selected binary pair, store layout, topology and capabilities. |
-| `:not_repository`, `:unsafe_destination`, `:invalid_options` | Verify the exact primary workspace root, backing directory and options. |
+| `:executable_missing`, `:unsupported_version`, `:unsupported_capability` | Check that the selected backend was built and loaded, the store layout and capabilities, and, for the CLI, both executables and the C adapter. |
+| `:not_repository`, `:unsafe_destination`, `:invalid_options` | Verify the exact workspace root, backing directory and options. |
 | `:invalid_selector` | Check the typed ID or literal name. A non-fast-forward bookmark move has `details.reason == :not_fast_forward`. |
 | `:missing_revision`, `:ambiguous_revision` | Query the pinned view, then select one complete visible commit ID. Check local and remote bookmark targets separately. |
 | `:stale_operation`, `:divergent_operations` | Review the expected head, observed IDs, and `details.heads` if present. No merge is performed. |
+| `:invalid_path`, `:missing_path`, `:not_file` | Check the literal path, selected term and entry kind at the pinned operation. |
+| `:invalid_revset`, `:invalid_fileset` | Inspect the bounded parser diagnostics. Validation can also return warnings on success. |
+| `:conflicted_path`, `:not_conflicted` | Reload ordered conflict sides before resolving or editing a path. |
+| `:immutable_revision`, `:not_fast_forward`, `:empty_selection` | Review the source, protected history, local target and selected files. |
+| `:dirty_workspace`, `:stale_workspace`, `:missing_workspace` | Check workspace registration and status. Preserve unsaved disk edits. |
+| `:checkout_incomplete` | Check the new operation, checkout and any paths skipped during materialization. |
+| `:ambiguous_operation` | Inspect the operation parents. Undo and revert require a single parent. |
 | `:timeout`, `:cancelled`, `:output_limit`, `:transport_lost` | Discard incomplete output. Inspect the operation and any local Git refs before deciding whether another attempt is appropriate. |
 | `:decode_failed`, `:unsupported_path_encoding`, `:incomplete_mapping` | Verify the version and record evidence. A failed inspection gives no assurance of a clean tree. |
 | `:export_incomplete` | Inspect the preflight reason or compare `details.refs_before`, `refs_after`, `changes`, and `unexpected` when available. |
-| `:command_failed` | Inspect the exit status and bounded stderr. Syntax errors and inaccessible old operations can land here. No error category is guessed from localized prose. |
+| `:command_failed` | Inspect the bounded diagnostics. The native backend reports library errors here with a `nil` exit status. CLI errors can include a status and stderr. Syntax errors and inaccessible old operations can land here. |
+
+Transport failures can include an external Git exit status. A failed
+fetch with `details.downloaded == true` may have updated Git tracking refs.
+A failed clone with `details.initialized == true` created the workspace.
+For uncertain pushes inspect the remote independently. A failed selective
+export can include before and after snapshots. Keep these private.
+
+Native workers check cancellation and deadlines cooperatively. A library
+call already in progress may finish after the deadline. The adapter waits
+for the terminal reply so a live caller can inspect the available write
+evidence. An overloaded native queue can return `:transport_lost` before
+work starts. Neither backend switches to the other on error.
 
 An export stopped with `details.reason == :pending_tags` would have included
 tag changes. Review the tag inventory in `details.tags` and use a store with

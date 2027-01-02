@@ -2,7 +2,7 @@ defmodule JJ.Internal.Plan do
   @moduledoc false
 
   alias JJ.{CommitId, Revision, Rewrite, View}
-  alias JJ.Internal.{Backend, Graph, Result}
+  alias JJ.Internal.{Backend, Graph, Native, Result}
 
   @root String.duplicate("0", 40)
   @type t :: %{
@@ -20,11 +20,35 @@ defmodule JJ.Internal.Plan do
     with {:ok, mode, selectors} <- selection(selection),
          {:ok, target} <- Graph.one(view, destination),
          {:ok, ids} <- resolve(view, selectors),
-         {:ok, rows} <- graph(view),
+         {:ok, rows} <- scope(view, ids, target.commit_id),
          {:ok, plan} <- plan(rows, mode, ids, target.commit_id),
          :ok <- view.repository.backend.check_paths(view.repository, paths(plan)) do
       {:ok, plan}
     end
+  end
+
+  # On native stores the index can restrict preflight to the descendant
+  # closure of the requested IDs. CLI inspection keeps its full graph check.
+  defp scope(%View{repository: %{backend: Native}} = view, ids, target) do
+    query = {:rebase_scope, Enum.map(ids, & &1.value), target.value}
+    with {:ok, rows} <- Graph.complete(view, query), do: {:ok, Enum.reverse(rows)}
+  end
+
+  defp scope(view, _, _), do: graph(view)
+
+  @doc "Reads the operation delta, retaining evidence of unexpected additions and removals."
+  @spec result(t(), View.t(), View.t()) :: JJ.result({t(), [Revision.t()]})
+  def result(plan, before, %View{repository: %{backend: Native}} = final) do
+    query = {:rebase_delta, before.operation.value, Enum.map(plan.all, & &1.commit_id.value)}
+
+    with {:ok, rows} <- Graph.complete(final, query) do
+      {lost, visible} = Enum.split_with(rows, & &1.hidden?)
+      {:ok, {%{plan | all: plan.all ++ lost}, Enum.reverse(visible)}}
+    end
+  end
+
+  def result(plan, _, final) do
+    with {:ok, rows} <- graph(final), do: {:ok, {plan, rows}}
   end
 
   @doc "Requires a complete visible graph in parents-first order."

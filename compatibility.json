@@ -18,5 +18,19 @@
   "otp": "29.2",
   "hex": "2.8.0",
   "ex_cmd": "0.18.0",
+  "native": {
+    "jj_lib": "0.48.0",
+    "gix": "0.90.0",
+    "rust": "1.101.0",
+    "rustler": "0.38.0",
+    "rustler_precompiled": "0.10.1",
+    "nif": "2.16",
+    "targets": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
   "detached": false
 }

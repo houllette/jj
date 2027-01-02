@@ -1,11 +1,12 @@
 defmodule JJ.Conflict do
   @moduledoc """
   An unresolved file on a revision or an unresolved local bookmark.
-  File sides are unavailable in this adapter. Bookmark sides are available
+  Native file sides are available through `sides/3`. Bookmark sides live
   on the associated `JJ.Bookmark`.
   """
 
   alias JJ.{Bookmark, CommitId, OperationId, Revision}
+  alias JJ.Internal.Result
 
   @enforce_keys [:kind, :operation]
   defstruct [:kind, :operation, :revision, :path, :bookmark, :sides]
@@ -18,6 +19,38 @@ defmodule JJ.Conflict do
           bookmark: Bookmark.t() | nil,
           sides: [CommitId.t() | nil] | nil
         }
+
+  @doc "Gets the ordered file additions and removals, including deletions."
+  @spec sides(JJ.reader(), JJ.selector(), String.t()) :: JJ.result(JJ.Tree.Entry.t())
+  def sides(reader, selector, path) do
+    case JJ.Tree.entry(reader, selector, path) do
+      {:ok, %{kind: :conflict}} = success -> success
+      {:ok, _} -> Result.error(:conflict, :not_conflicted)
+      error -> error
+    end
+  end
+
+  @doc """
+  Resolves one or more paths in a single rewrite. Supply normal file edits
+  or `{:take, path, {:add, 0}}` to select a particular term. All targeted
+  paths must still be conflicted. Other conflicts are preserved.
+  """
+  @spec resolve(
+          JJ.Repository.t(),
+          JJ.selector(),
+          [JJ.Change.edit() | {:take, String.t(), {:add | :remove, non_neg_integer()}}],
+          keyword()
+        ) :: JJ.result(JJ.Change.t())
+  def resolve(repo, selector, edits, opts \\ []) do
+    with :ok <-
+           Result.options(
+             opts,
+             [expected_operation: &is_struct(&1, OperationId)],
+             :resolve
+           ) do
+      JJ.Change.single(repo, {:resolve, selector}, [edits: edits] ++ opts)
+    end
+  end
 
   @doc """
   Inspects unresolved file paths on one revision. Only a successful

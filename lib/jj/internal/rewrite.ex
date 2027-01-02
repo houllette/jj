@@ -20,7 +20,8 @@ defmodule JJ.Internal.Rewrite do
   end
 
   defp inspect_result(view, final, plan) do
-    with {:ok, rows} <- Plan.graph(final), {:ok, bookmarks} <- Bookmark.list(final) do
+    with {:ok, {plan, rows}} <- Plan.result(plan, view, final),
+         {:ok, bookmarks} <- Bookmark.list(final) do
       {:ok, compare(plan, view, final, rows, bookmarks)}
     end
   end

@@ -5,6 +5,8 @@ defmodule JJ.MutationFaultTest do
   alias JJ.TestFixture, as: F
 
   @moduletag :tmp_dir
+  @moduletag backend: :cli
+  setup {JJ.TestFixture, :use_backend}
 
   test "an interrupted write with no attributable operation is unknown and never retried", %{
     tmp_dir: dir

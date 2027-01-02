@@ -1,5 +1,7 @@
 defmodule JJ.GitTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: true, parameterize: [%{backend: :native}, %{backend: :cli}]
+
+  setup {JJ.TestFixture, :use_backend}
 
   alias JJ.{Bookmark, Conflict, Git, Operation, Revision, Revset}
   alias JJ.TestFixture, as: F

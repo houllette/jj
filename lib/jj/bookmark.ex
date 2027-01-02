@@ -3,10 +3,12 @@ defmodule JJ.Bookmark do
   Local or remote reference at an operation. `remote: nil` denotes a local
   name. Divergent references retain added and removed sides, including
   `nil` for a deletion. The target of a normal reference is `[commit_id]`.
+  Both backends support list and fast-forward set. Native lifecycle
+  operations return an operation ID and accept `:expected_operation`.
   """
 
   alias JJ.{CommitId, OperationId, Repository}
-  alias JJ.Internal.{GitRefs, Graph, Mutation, Operations, Result, Selector}
+  alias JJ.Internal.{GitRefs, Graph, Mutation, Operations, Reference, Result, Selector}
 
   @enforce_keys [:operation, :name, :remote, :state, :targets, :removed_targets, :tracked?]
   defstruct @enforce_keys
@@ -82,4 +84,29 @@ defmodule JJ.Bookmark do
       end
     end
   end
+
+  @doc "Deletes a local bookmark. Accepts `expected_operation` and `expected_target`. Returns the operation ID."
+  @spec delete(Repository.t(), String.t(), keyword()) :: JJ.result(OperationId.t())
+  def delete(repo, name, opts \\ []), do: Reference.edit(repo, :bookmark, name, :delete, opts)
+
+  @doc "Moves a local bookmark to a free name in one operation. Remote names are unchanged."
+  @spec rename(Repository.t(), String.t(), String.t(), keyword()) :: JJ.result(OperationId.t())
+  def rename(repo, name, destination, opts \\ []),
+    do: Reference.edit(repo, :bookmark, name, {:rename, destination}, opts)
+
+  @doc "Starts tracking an existing remote bookmark, merging its target into the local one. Check list/1 for divergence."
+  @spec track(Repository.t(), String.t(), String.t(), keyword()) :: JJ.result(OperationId.t())
+  def track(repo, name, remote, opts \\ []),
+    do: Reference.edit(repo, :bookmark, name, {:track, remote, true}, opts)
+
+  @doc "Stops tracking a remote bookmark, preserving both targets. The local Git mirror is reserved."
+  @spec untrack(Repository.t(), String.t(), String.t(), keyword()) :: JJ.result(OperationId.t())
+  def untrack(repo, name, remote, opts \\ []),
+    do: Reference.edit(repo, :bookmark, name, {:track, remote, false}, opts)
+
+  @doc "Resolves a divergent local bookmark to the selected revision. Accepts `expected_operation`."
+  @spec resolve(Repository.t(), String.t(), JJ.selector(), keyword()) ::
+          JJ.result(OperationId.t())
+  def resolve(repo, name, selector, opts \\ []),
+    do: Reference.edit(repo, :bookmark, name, {:resolve, selector}, opts)
 end

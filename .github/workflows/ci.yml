@@ -30,12 +30,25 @@ jobs:
           install-hex: false
           install-rebar: false
       - run: mix local.hex 2.8.0 --force
+      - name: Install pinned Rust toolchain
+        run: |
+          rust=$(elixir -e 'IO.write(JSON.decode!(File.read!("compatibility.json"))["native"]["rust"])')
+          rustup toolchain install "$rust" --profile minimal --component rustfmt,clippy
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
+      - name: Check Rust adapter
+        working-directory: native/jj_nif
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - name: Build pinned tools in a temporary prefix
         run: |
           bash ci/install-tools.sh "$RUNNER_TEMP/compat"
           echo "$RUNNER_TEMP/compat/bin" >> "$GITHUB_PATH"
       - run: mix deps.get --check-locked
       - run: mix format --check-formatted examples/*.exs bench/*.exs
+      # Plumbline fingerprints priv/. Build the native adapters before measuring.
+      - run: mix compile --warnings-as-errors
       - name: Run Plumbline
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

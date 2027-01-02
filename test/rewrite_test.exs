@@ -1,5 +1,7 @@
 defmodule JJ.RewriteTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: true, parameterize: [%{backend: :native}, %{backend: :cli}]
+
+  setup {JJ.TestFixture, :use_backend}
 
   alias JJ.{Bookmark, Git, Operation, Revision}
   alias JJ.TestFixture, as: F

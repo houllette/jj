@@ -6,13 +6,13 @@ defmodule JJ.Internal.Identity do
 
   # A device/inode tuple can be recycled immediately after rm -rf. Only
   # init owns a new metadata directory. Opening an existing store stays read-only.
-  @marker ".jj/repo/jj-elixir-id"
+  @marker "jj-elixir-id"
   @generation_bytes 32
 
   @doc "Assigns a stable local generation once, after verifying a newly initialized store."
   @spec initialize(Repository.t()) :: JJ.result(Repository.t())
   def initialize(repo) do
-    marker = Path.join(repo.root, @marker)
+    marker = Path.join(repo.repo_dir, @marker)
     nonce = :crypto.strong_rand_bytes(@generation_bytes)
 
     # Check the unmarked scope from discovery before writing. Verify the
@@ -28,11 +28,11 @@ defmodule JJ.Internal.Identity do
     end
   end
 
-  @doc "Binds the primary workspace and both store directories to local filesystem identities."
+  @doc "Binds the workspace and both store directories to local filesystem identities."
   @spec read(Repository.t()) :: {:ok, binary()} | {:error, JJ.Error.t()}
   def read(repo) do
     with {:ok, dirs} <- directories(repo),
-         {:ok, scope} <- generation(repo.root) do
+         {:ok, scope} <- generation(repo.repo_dir, repo.root) do
       {:ok, scope_id(dirs, scope)}
     else
       _ -> Result.error(:open, :not_repository)
@@ -43,10 +43,25 @@ defmodule JJ.Internal.Identity do
     :crypto.hash(:sha256, :erlang.term_to_binary({workspace, jj, git, scope}))
   end
 
-  defp directories(repo) do
-    store = Path.join(repo.root, ".jj/repo/store")
+  @doc "Locates either the primary store or a named workspace's jj pointer."
+  @spec repo_dir(Path.t()) :: Path.t()
+  def repo_dir(root) do
+    entry = Path.join(root, ".jj/repo")
 
-    with {:ok, "git"} <- File.read(Path.join(store, "type")),
+    with {:ok, %{type: :regular, size: size}} when size in 1..32_768 <- File.lstat(entry),
+         {:ok, ptr} <- File.read(entry),
+         true <- Result.text?(ptr) do
+      Path.expand(ptr, Path.dirname(entry))
+    else
+      _ -> entry
+    end
+  end
+
+  defp directories(repo) do
+    store = Path.join(repo.repo_dir, "store")
+
+    with true <- same?(repo_dir(repo.root), repo.repo_dir),
+         {:ok, "git"} <- File.read(Path.join(store, "type")),
          {:ok, target} <- File.read(Path.join(store, "git_target")),
          true <- Result.text?(target),
          {:ok, workspace} <- directory(repo.root),
@@ -59,11 +74,32 @@ defmodule JJ.Internal.Identity do
     end
   end
 
+  # jj 0.48 can migrate legacy config (even on read) and keeps secure
+  # configuration outside the repository. Neither adapter should guess at
+  # a repository's protections or silently create replacement settings.
+  @doc "Refuses implicit repository or workspace policy in an isolated handle."
+  @spec check_config(Repository.t()) :: :ok | {:error, JJ.Error.t()}
+  def check_config(repo) do
+    files =
+      Enum.map(~w(config-id config.toml), &Path.join(repo.repo_dir, &1)) ++
+        Enum.map(~w(.jj/workspace-config-id .jj/workspace-config.toml), &Path.join(repo.root, &1))
+
+    if Enum.all?(files, &(File.lstat(&1) == {:error, :enoent})) do
+      :ok
+    else
+      Result.error(:open, :unsupported_capability, :before,
+        details: %{reason: :repository_config},
+        diagnostics:
+          "Isolated handles cannot enforce existing jj repository or workspace settings"
+      )
+    end
+  end
+
   @doc "Checks for a replaced workspace or backing store before using a handle."
   @spec check(Repository.t()) :: :ok | {:error, JJ.Error.t()}
   def check(%Repository{id: expected} = repo) do
     case read(repo) do
-      {:ok, ^expected} -> :ok
+      {:ok, ^expected} -> check_config(repo)
       _ -> Result.error(:operation, :not_repository, :before)
     end
   end
@@ -77,8 +113,8 @@ defmodule JJ.Internal.Identity do
     end
   end
 
-  defp generation(root) do
-    marker = Path.join(root, @marker)
+  defp generation(repo_dir, root) do
+    marker = Path.join(repo_dir, @marker)
 
     case File.lstat(marker) do
       {:error, :enoent} -> {:ok, {:unmarked, root}}

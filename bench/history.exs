@@ -6,7 +6,7 @@ defmodule JJ.HistoryBenchmark do
   alias JJ.{Diff, Git, Operation, Revision, Revset}
   alias JJ.TestFixture, as: F
 
-  def run do
+  def run(backend) do
     dir =
       Path.join(
         System.tmp_dir!(),
@@ -16,7 +16,7 @@ defmodule JJ.HistoryBenchmark do
     File.mkdir!(dir)
 
     try do
-      repo = F.repo(dir)
+      repo = F.repo(dir, backend: backend)
       git = repo.git_dir
 
       parent =
@@ -36,7 +36,7 @@ defmodule JJ.HistoryBenchmark do
       {:ok, %{revisions: all, truncated?: false}} = Revset.query(view, :all, limit: 1_000)
 
       reads = [
-        {:open, fn -> JJ.open(repo.root, F.options()) end},
+        {:open, fn -> JJ.open(repo.root, F.options(backend: backend)) end},
         {:resolve, fn -> Revision.resolve(view, {:change, tip.change_id}) end},
         {:page100, fn -> Revset.query(view, :all, limit: 100) end},
         {:diff, fn -> Diff.between(view, {:commit, base}, {:commit, source}) end}
@@ -72,6 +72,7 @@ defmodule JJ.HistoryBenchmark do
       IO.puts(
         JSON.encode!(
           Map.merge(report, %{
+            backend: backend,
             rebase: stats(times),
             import_ms: import_us / 1000,
             export_ms: export_us / 1000,
@@ -90,4 +91,5 @@ defmodule JJ.HistoryBenchmark do
   end
 end
 
-JJ.HistoryBenchmark.run()
+JJ.HistoryBenchmark.run(:native)
+JJ.HistoryBenchmark.run(:cli)

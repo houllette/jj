@@ -2,7 +2,7 @@ defmodule JJ.Internal.NativeGit do
   @moduledoc false
 
   alias JJ.{CommitId, Repository}
-  alias JJ.Internal.{Commands, Result}
+  alias JJ.Internal.{Commands, Decode, Result}
 
   @format "%(refname)%00%(objectname)%00%(objecttype)%00%(symref)"
 
@@ -31,7 +31,7 @@ defmodule JJ.Internal.NativeGit do
          {:ok, id} <- CommitId.parse(oid),
          true <- type in ~w(commit blob tree tag) do
       if String.valid?(name) and String.valid?(sym) do
-        decode(rest, remaining - 1, Map.put(acc, name, target(type, id, sym)))
+        decode(rest, remaining - 1, Map.put(acc, name, Decode.git_target(type, id, sym)))
       else
         Result.error(:git_refs, :unsupported_path_encoding, :decode)
       end
@@ -39,8 +39,4 @@ defmodule JJ.Internal.NativeGit do
       _ -> Result.error(:git_refs, :decode_failed, :decode)
     end
   end
-
-  defp target("commit", id, ""), do: id
-  defp target(type, id, ""), do: {:object, type, id.value}
-  defp target(_, id, sym), do: {:symbolic, sym, id.value}
 end

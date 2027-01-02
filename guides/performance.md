@@ -1,35 +1,42 @@
 # Performance measurements
 
-These are local observations from 30 December 2026 on an Apple M2 Pro with
-macOS 27.2.1, Elixir 1.20.5, OTP 29.2, ExCmd 0.18.0, jj 0.48.0 and Git 2.56.1.
-The runs used small text files on local disk and an already compiled Mix
-project. They give a starting point for evaluating future adapters. They do
-not establish throughput or latency guarantees.
+These local observations use an Apple M2 Pro with macOS 27.2.1, Elixir
+1.20.5 and OTP 29.2. The native backend embeds jj-lib 0.48.0. The CLI
+backend uses ExCmd 0.18.0, jj 0.48.0 and Git 2.56.1. Runs used small text
+files on local disk. Other machines, storage and graphs will give
+different results.
 
 ## Public API
 
-The fixture created 512 sequential Git commits, two branches off the last
-commit, an empty working-copy commit and the jj root, for 516 visible rows.
+On 1 January 2027, `bench/history.exs` ran the same workload sequentially
+with each backend in a production Mix build. The native library used
+Cargo's release profile. Each fixture created 512 sequential Git commits,
+two branches off the last commit, an empty working-copy commit and the jj
+root, for 516 visible rows.
 Each row below summarizes 20 sequential calls, using nearest-rank percentiles.
 The revision lookup, query and diff shared a pinned view. Each rebase moved
-one tip between two parents and checked the entire visible graph.
+one tip between two parents. Native used the jj index to inspect the affected
+commits and the changes between the two views. The CLI adapter compared
+the full visible graphs.
 
-| Operation | Median (ms) | p95 (ms) |
-| --- | ---: | ---: |
-| Open and probe both executables | 110.45 | 113.83 |
-| Resolve a complete change ID | 23.79 | 24.96 |
-| Query a page of 100 revisions | 29.23 | 30.74 |
-| Compare a parent and child | 103.34 | 105.44 |
-| Rebase one tip and verify correspondence | 342.14 | 350.38 |
+| Operation | Native median (ms) | Native p95 (ms) | CLI median (ms) | CLI p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Open and verify a workspace | 2.21 | 2.43 | 108.00 | 110.92 |
+| Resolve a complete change ID | 1.34 | 1.65 | 23.72 | 24.44 |
+| Query 100 revisions | 4.82 | 6.08 | 29.20 | 30.43 |
+| Compare a parent and child | 4.50 | 5.19 | 102.09 | 106.61 |
+| Rebase one tip and verify correspondence | 23.08 | 25.24 | 339.86 | 344.34 |
 
-A single initial import took 317.23 ms. A final export took 245.02 ms.
-Query costs include template evaluation. Diff and rebase check native path
-encoding. Large trees, many descendants, large patches, long histories and
-different storage can change these costs substantially.
+A single initial import took 77.92 ms native and 324.19 ms CLI. A final
+export took 39.34 ms native and 240.97 ms CLI. The CLI open checks both
+executables. Both adapters validate path encoding before diff and rebase.
+These measurements exclude compilation and fixture setup and do not measure
+concurrent throughput, native memory use or worst-case latency.
 
 ## Independent transformations
 
-The [detached experiment](detached.md) compared twenty batches for each
+The [detached experiment](detached.md) used the CLI only on 30 December
+2026. It compared twenty batches for each
 width and mode. All 120 batches finished. Each included one recorded conflict.
 Any failed validation aborts the run. No observations were dropped.
 
@@ -63,7 +70,7 @@ From a source checkout with the tested toolchain and Python 3 available,
 run these separately on an otherwise quiet machine.
 
 ```sh
-mix compile --warnings-as-errors
-mix run --no-compile bench/history.exs
+MIX_ENV=prod mix compile --warnings-as-errors
+MIX_ENV=prod mix run --no-compile bench/history.exs
 python3 bench/measure.py 20
 ```

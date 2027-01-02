@@ -7,7 +7,12 @@ defmodule JJ.Internal.Backend do
   alias JJ.{Bookmark, CommitId, Error, OperationId, Repository, Revision, View}
 
   @type operation :: %{id: OperationId.t(), parents: [OperationId.t()], user: String.t()}
-  @type inventory :: :all | :import_targets | :export_ancestry
+  @type inventory ::
+          :all
+          | :import_targets
+          | :export_ancestry
+          | {:rebase_scope, [String.t()], String.t()}
+          | {:rebase_delta, String.t(), [String.t()]}
   @type query ::
           JJ.selector()
           | inventory()
@@ -22,7 +27,7 @@ defmodule JJ.Internal.Backend do
           | {:rebase, :exact | :root, nonempty_list(CommitId.t()), CommitId.t()}
   @type sink :: (binary() -> :cont | :halt)
 
-  @doc "Opens a primary workspace without creating it. The returned handle identifies its backend."
+  @doc "Opens a workspace without creating it. The returned handle identifies its backend."
   @callback open(Path.t(), keyword()) :: JJ.result(Repository.t())
 
   @doc "Initializes only the requested backing mode, then verifies the new handle."
@@ -35,7 +40,8 @@ defmodule JJ.Internal.Backend do
   @callback operation(Repository.t(), :current | OperationId.t()) :: JJ.result(operation())
 
   @doc "Returns at most the requested number of children-first rows at the supplied operation."
-  @callback revisions(View.t(), query(), pos_integer()) :: JJ.result([Revision.t()])
+  @callback revisions(View.t(), query(), pos_integer() | {pos_integer(), pos_integer()}) ::
+              JJ.result([Revision.t()])
 
   @doc "Lists every local and remote target at the pinned operation, including deleted sides."
   @callback bookmarks(View.t()) :: JJ.result([Bookmark.t()])

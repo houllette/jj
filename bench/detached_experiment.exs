@@ -27,7 +27,7 @@ defmodule JJ.DetachedExperiment do
   end
 
   defp fixture(dir) do
-    repo = F.repo(dir)
+    repo = F.repo(dir, backend: :cli)
     git = repo.git_dir
     base = %{"lib" => "module\n", "call" => "entry\n"}
     original = %{base | "lib" => "module\nf() = 1\n"}
@@ -71,7 +71,7 @@ defmodule JJ.DetachedExperiment do
       write(%{f | repo: %{f.repo | timeout: 1}}, "detached", List.last(f.targets), "interrupted")
 
     {:error, %{category: :timeout, outcome: :unknown}} = interrupted
-    {:ok, reopened} = JJ.open(f.repo.root, F.options())
+    {:ok, reopened} = JJ.open(f.repo.root, F.options(backend: :cli))
     true = reopened.id == f.repo.id
 
     for {op, {i, target}, _} <- results do
@@ -244,7 +244,7 @@ defmodule JJ.DetachedExperiment do
   defp copy(f, name) do
     dest = Path.join(f.dir, name)
     File.cp_r!(f.repo.root, dest)
-    {:ok, repo} = JJ.open(dest, F.options())
+    {:ok, repo} = JJ.open(dest, F.options(backend: :cli))
     true = repo.backing == :internal and repo.git_dir != f.repo.git_dir
     {:ok, start} = Operation.current(repo)
     true = start.value == f.start.value

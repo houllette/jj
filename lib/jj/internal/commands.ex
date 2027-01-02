@@ -2,7 +2,7 @@ defmodule JJ.Internal.Commands do
   @moduledoc false
 
   alias JJ.{CommitId, OperationId, Repository, View}
-  alias JJ.Internal.{Backend, Runner}
+  alias JJ.Internal.{Backend, Expressions, Runner}
 
   @operation ~S"""
   json({"id"=>id,"parents"=>parents.map(|p| p.id()),"user"=>user}) ++ "\n"
@@ -40,31 +40,12 @@ defmodule JJ.Internal.Commands do
       Integer.to_string(n),
       "-T",
       @revision,
-      "--revisions=" <> expression(request)
+      "--revisions=" <> Expressions.expression(request)
     ]
 
     jj(view.repository, view.operation, args, :query)
   end
 
-  defp expression(:all), do: "all()"
-  defp expression(:root), do: "root()"
-  defp expression(:export_ancestry), do: "ancestors(bookmarks())"
-
-  defp expression(:import_targets) do
-    ~S'bookmarks() | remote_bookmarks(remote=glob:"*") | tags() | remote_tags(remote=glob:"*")'
-  end
-
-  defp expression({:expression, text}), do: text
-  defp expression({:range, start, finish}), do: "#{commit(start)}::#{commit(finish)}"
-
-  defp expression({kind, id}) when kind in [:ancestors, :descendants],
-    do: "#{kind}(#{commit(id)})"
-
-  defp expression({:commit, id}), do: visible(commit(id))
-  defp expression({:change, id}), do: visible("change_id(#{id.value})")
-  defp expression({:bookmark, name}), do: visible("bookmarks(exact:#{JSON.encode!(name)})")
-
-  defp visible(expr), do: "(#{expr}) & ancestors(visible_heads())"
   defp commit(id), do: "commit_id(#{id.value})"
 
   @doc "Requests a native Git-style patch for two validated object IDs."
@@ -129,7 +110,13 @@ defmodule JJ.Internal.Commands do
       "--config=git.executable-path=" <> JSON.encode!(repo.git_executable)
     ]
 
-    Runner.run(repo, repo.executable, flags ++ pin(at) ++ args, operation, opts)
+    Runner.run(
+      repo,
+      repo.executable,
+      flags ++ policy(repo.immutable_heads) ++ pin(at) ++ args,
+      operation,
+      opts
+    )
   end
 
   @doc "Addresses the backing store explicitly, independent of the workspace checkout."
@@ -141,6 +128,13 @@ defmodule JJ.Internal.Commands do
       ["--no-pager", "--git-dir=" <> repo.git_dir | args],
       operation
     )
+  end
+
+  defp policy(nil), do: []
+
+  defp policy(extra) do
+    alias_value = JSON.encode!("builtin_immutable_heads() | (#{extra})")
+    ["--config=revset-aliases.\"immutable_heads()\"=" <> alias_value]
   end
 
   defp pin(:init), do: []

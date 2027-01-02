@@ -1,28 +1,39 @@
 defmodule JJ.Internal.Workspace do
   @moduledoc false
 
-  alias JJ.Internal.{Capabilities, Commands, Identity, Result}
+  alias JJ.Internal.{Capabilities, Identity, Result}
   alias JJ.{Operation, Repository}
 
-  @doc "Discovers and validates an existing primary workspace without initializing it."
-  @spec open(Path.t(), keyword()) :: {:ok, Repository.t()} | {:error, JJ.Error.t()}
-  def open(path, opts) do
-    with {:ok, repo} <- Capabilities.probe(:open, opts),
+  @type mode :: :internal | :external | :colocated | :adopt
+
+  @doc "Creates the requested workspace with the validated Git store."
+  @callback create(Repository.t(), mode(), Path.t()) :: JJ.result(term())
+
+  @doc "Finds the canonical workspace root and backing Git directory."
+  @callback locate(Repository.t()) :: JJ.result({Path.t(), Path.t()})
+
+  @doc "Validates the Git object format and reports whether the repository is bare."
+  @callback git_info(Repository.t()) :: JJ.result(boolean())
+
+  @doc "Discovers and validates an existing workspace without initializing it."
+  @spec open(module(), Path.t(), keyword()) :: {:ok, Repository.t()} | {:error, JJ.Error.t()}
+  def open(backend, path, opts) do
+    with {:ok, repo} <- Capabilities.probe(backend, :open, opts),
          {:ok, path} <- absolute(path, :open) do
       discover(%{repo | root: path})
     end
   end
 
   @doc "Checks the requested destination and verifies the store after initialization."
-  @spec init(Path.t(), keyword()) :: {:ok, Repository.t()} | {:error, JJ.Error.t()}
-  def init(path, opts) do
-    with {:ok, repo} <- Capabilities.probe(:init, opts),
+  @spec init(module(), Path.t(), keyword()) :: {:ok, Repository.t()} | {:error, JJ.Error.t()}
+  def init(backend, path, opts) do
+    with {:ok, repo} <- Capabilities.probe(backend, :init, opts),
          {:ok, path} <- absolute(path, :init),
          :ok <- safe_destination(path, opts),
-         {:ok, flags, target} <- backing(repo, path, opts),
-         {:ok, _} <-
-           Commands.jj(repo, :init, ["git", "init"] ++ flags ++ ["--", path], :init, write: true) do
-      inspect_init(%{repo | root: path}, target)
+         {:ok, mode, target} <- backing(repo, path, opts),
+         repo = %{repo | root: path},
+         {:ok, _} <- repo.backend.create(repo, mode, target) do
+      inspect_init(repo, target)
     end
   end
 
@@ -63,19 +74,19 @@ defmodule JJ.Internal.Workspace do
         existing(repo, Path.expand(opts[:git_repo]))
 
       true ->
-        {:ok, ["--no-colocate", "--object-hash=sha1"], Path.join(path, ".jj/repo/store/git")}
+        {:ok, :internal, Path.join(path, ".jj/repo/store/git")}
     end
   end
 
   defp colocate(repo, dir) do
     if File.dir?(dir) do
-      case git_info(%{repo | git_dir: dir}) do
-        {:ok, false} -> {:ok, ["--colocate"], dir}
+      case repo.backend.git_info(%{repo | git_dir: dir}) do
+        {:ok, false} -> {:ok, :adopt, dir}
         {:ok, true} -> Result.error(:init, :unsafe_destination)
         {:error, error} -> {:error, %{error | operation: :init}}
       end
     else
-      {:ok, ["--colocate", "--object-hash=sha1"], dir}
+      {:ok, :colocated, dir}
     end
   end
 
@@ -83,8 +94,8 @@ defmodule JJ.Internal.Workspace do
     child = Path.join(source, ".git")
     dir = if File.dir?(child), do: child, else: source
 
-    with {:ok, _} <- git_info(%{repo | git_dir: dir}) do
-      {:ok, ["--git-repo=" <> dir], dir}
+    with {:ok, _} <- repo.backend.git_info(%{repo | git_dir: dir}) do
+      {:ok, :external, dir}
     end
   end
 
@@ -101,20 +112,20 @@ defmodule JJ.Internal.Workspace do
   end
 
   defp discover(repo) do
-    with :ok <- validate_layout(repo.root),
-         {:ok, root} <- location(repo, "workspace"),
-         true <- Identity.same?(root, repo.root),
-         {:ok, git_dir} <- location(repo, "git") do
-      verify(%{repo | root: root, git_dir: git_dir})
+    repo = %{repo | repo_dir: Identity.repo_dir(repo.root)}
+
+    with :ok <- validate_layout(repo.repo_dir),
+         :ok <- Identity.check_config(repo),
+         {:ok, {root, git_dir}} <- repo.backend.locate(repo),
+         true <- Identity.same?(root, repo.root) do
+      verify(%{repo | root: root, git_dir: git_dir, repo_dir: Identity.repo_dir(root)})
     else
       false -> Result.error(:open, :not_repository)
       {:error, _} = error -> error
     end
   end
 
-  defp validate_layout(root) do
-    path = Path.join(root, ".jj/repo")
-
+  defp validate_layout(path) do
     cond do
       not File.dir?(path) ->
         Result.error(:open, :not_repository)
@@ -130,32 +141,37 @@ defmodule JJ.Internal.Workspace do
     end
   end
 
-  defp location(repo, command) do
-    with {:ok, bytes} <- Commands.jj(repo, :root, [command, "root"], :open) do
-      path = String.replace_suffix(bytes, "\n", "")
+  defp verify(repo) do
+    with {:ok, id} <- Identity.read(repo),
+         {:ok, bare?} <- repo.backend.git_info(repo),
+         :ok <- verify_heads(%{repo | id: id}) do
+      backing = kind(repo)
 
-      if Result.text?(path) and String.starts_with?(path, "/") and bytes == path <> "\n" do
-        {:ok, path}
-      else
-        Result.error(:open, :unsupported_path_encoding, :decode)
-      end
+      features =
+        Capabilities.features(bare? and isolated?(%{repo | backing: backing}), repo.backend)
+
+      {:ok, %{repo | id: id, backing: backing, capabilities: features}}
     end
   end
 
-  defp verify(repo) do
-    with {:ok, id} <- Identity.read(repo),
-         {:ok, bare?} <- git_info(repo),
-         {:ok, _} <- Operation.current(%{repo | id: id}) do
-      backing = kind(repo)
-      features = Capabilities.features(bare? and isolated?(%{repo | backing: backing}))
-      {:ok, %{repo | id: id, backing: backing, capabilities: features}}
+  defp verify_heads(repo) do
+    case Operation.current(repo) do
+      {:ok, _} -> :ok
+      {:error, %{category: :divergent_operations}} when repo.on_divergence == :inspect -> :ok
+      {:error, _} = error -> error
     end
   end
 
   @doc "Rechecks the backing store before a write in case a checkout was attached."
   @spec writable(Repository.t(), atom()) :: :ok | {:error, JJ.Error.t()}
   def writable(repo, action) do
-    case git_info(repo) do
+    with :ok <- Identity.check_config(repo) do
+      writable_store(repo, action)
+    end
+  end
+
+  defp writable_store(repo, action) do
+    case repo.backend.git_info(repo) do
       {:ok, bare?} ->
         if bare? and isolated?(repo),
           do: :ok,
@@ -173,20 +189,10 @@ defmodule JJ.Internal.Workspace do
       File.ls(Path.join(repo.git_dir, "worktrees")) in [{:error, :enoent}, {:ok, []}]
   end
 
-  defp git_info(repo) do
-    case Commands.git(repo, ["rev-parse", "--show-object-format", "--is-bare-repository"], :open) do
-      {:ok, "sha1\ntrue\n"} -> {:ok, true}
-      {:ok, "sha1\nfalse\n"} -> {:ok, false}
-      {:ok, _} -> Result.error(:open, :unsupported_capability)
-      {:error, %{category: :command_failed}} -> Result.error(:open, :not_repository)
-      {:error, _} = error -> error
-    end
-  end
-
   defp kind(repo) do
     cond do
       Identity.same?(repo.git_dir, Path.join(repo.root, ".git")) -> :colocated
-      Identity.same?(repo.git_dir, Path.join(repo.root, ".jj/repo/store/git")) -> :internal
+      Identity.same?(repo.git_dir, Path.join(repo.repo_dir, "store/git")) -> :internal
       true -> :external
     end
   end
