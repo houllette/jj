@@ -2,13 +2,14 @@ defmodule JJ.Internal.Graph do
   @moduledoc false
 
   alias JJ.{Bookmark, Revision, Revset, View}
-  alias JJ.Internal.{Backend, Operations, Result, Selector}
+  alias JJ.Internal.{Backend, Expressions, Extension, GitRefs, Operations, Result, Selector}
 
   @doc "Requires a single visible result and checks for a deleted side of a bookmark conflict."
   @spec one(JJ.reader(), JJ.selector()) :: JJ.result(Revision.t())
   def one(reader, selector) do
     with :ok <- Selector.validate(selector),
          {:ok, view} <- Operations.pin(reader),
+         {:ok, selector} <- normalize(view, selector),
          {:ok, expected} <- bookmark_target(view, selector),
          {:ok, revisions} <- fetch(view, selector, 2) do
       case revisions do
@@ -32,6 +33,22 @@ defmodule JJ.Internal.Graph do
       end
     end
   end
+
+  defp normalize(view, {:tag, name}), do: normalize(view, {:tag, name, nil})
+
+  defp normalize(view, {kind, name, remote}) do
+    records = if kind == :tag, do: GitRefs.tags(view), else: Bookmark.list(view)
+
+    with {:ok, refs} <- records do
+      case Enum.find(refs, &(&1.remote == remote and &1.name == name)) do
+        %{state: :divergent} -> Result.error(:resolve, :ambiguous_revision)
+        %{state: :normal, targets: [id]} -> {:ok, {:commit, id}}
+        _ -> Result.error(:resolve, :missing_revision)
+      end
+    end
+  end
+
+  defp normalize(_view, selector), do: {:ok, selector}
 
   defp bookmark_target(view, {:bookmark, name}) do
     with {:ok, refs} <- Bookmark.list(view) do
@@ -57,7 +74,7 @@ defmodule JJ.Internal.Graph do
       case fetch(view, request, limit + 1) do
         {:ok, []} when request in [:all, :root] -> Result.error(:query, :decode_failed, :decode)
         {:ok, []} when require_match -> Result.error(:query, :missing_revision)
-        {:ok, rows} -> {:ok, page(view, rows, limit, order)}
+        {:ok, rows} -> {:ok, page(view, rows, limit, order, selection, 0)}
         {:error, _} = error -> error
       end
     end
@@ -84,7 +101,26 @@ defmodule JJ.Internal.Graph do
     )
   end
 
-  defp page(view, rows, limit, order) do
+  @doc "Continues from the original operation even if the live head has changed."
+  @spec next(JJ.Repository.t(), Revset.t()) :: JJ.result(Revset.t())
+  def next(repo, %Revset{
+        operation: op,
+        cursor: {op, order, selection, limit, offset},
+        order: order,
+        truncated?: true
+      })
+      when offset in 1..4_294_967_295 do
+    with {:ok, view} <- JJ.Operation.at(repo, op),
+         :ok <- options([limit: limit, order: order], repo.max_records),
+         {:ok, request, _} <- prepare(view, selection),
+         {:ok, rows} <- fetch(view, request, {limit + 1, offset}) do
+      {:ok, page(view, rows, limit, order, selection, offset)}
+    end
+  end
+
+  def next(_, _), do: Result.error(:query, :invalid_selector)
+
+  defp page(view, rows, limit, order, selection, offset) do
     {selected, extra} = Enum.split(rows, limit)
     revisions = if order == :parents_first, do: Enum.reverse(selected), else: selected
 
@@ -92,6 +128,7 @@ defmodule JJ.Internal.Graph do
       operation: view.operation,
       revisions: revisions,
       truncated?: extra != [],
+      cursor: if(extra != [], do: {view.operation, order, selection, limit, offset + limit}),
       order: order
     }
   end
@@ -106,6 +143,7 @@ defmodule JJ.Internal.Graph do
     end
   end
 
+  defp matches?({:rebase_delta, _, _}, _), do: true
   defp matches?(:import_targets, _), do: true
   defp matches?({:expression, _}, _), do: true
   defp matches?(_, %{hidden?: true}), do: false
@@ -115,28 +153,51 @@ defmodule JJ.Internal.Graph do
   defp matches?(:root, row), do: row.parent_ids == []
   defp matches?(_, _), do: true
 
-  defp prepare(_, :all), do: {:ok, :all, false}
-  defp prepare(_, :root), do: {:ok, :root, true}
+  defp prepare(view, s), do: prepare(view, s, 0)
+  defp prepare(_, _, depth) when depth > 64, do: Result.error(:query, :invalid_selector)
+  defp prepare(_, :all, _), do: {:ok, :all, false}
+  defp prepare(_, :root, _), do: {:ok, :root, true}
 
-  defp prepare(_, {:expression, text}) do
+  defp prepare(_, {:expression, text}, _) do
     if Result.text?(text),
       do: {:ok, {:expression, text}, false},
       else: Result.error(:query, :invalid_selector)
   end
 
-  defp prepare(view, {kind, selector}) when kind in [:ancestors, :descendants] do
+  defp prepare(view, {kind, selector}, _) when kind in [:ancestors, :descendants] do
     with {:ok, revision} <- one(view, selector) do
       {:ok, {kind, revision.commit_id}, true}
     end
   end
 
-  defp prepare(view, {:range, from, to}) do
+  defp prepare(view, {:range, from, to}, _) do
     with {:ok, start} <- one(view, from), {:ok, finish} <- one(view, to) do
       {:ok, {:range, start.commit_id, finish.commit_id}, false}
     end
   end
 
-  defp prepare(_, selector) do
-    with :ok <- Selector.validate(selector), do: {:ok, selector, true}
+  defp prepare(view, selector, _) when elem(selector, 0) in [:commit, :change, :bookmark, :tag] do
+    with :ok <- Selector.validate(selector),
+         {:ok, resolved} <- normalize(view, selector),
+         do: {:ok, resolved, true}
+  end
+
+  defp prepare(view, selection, depth) do
+    render = fn input ->
+      with {:ok, request, _} <- prepare(view, input, depth + 1),
+           do: {:ok, Expressions.expression(request)}
+    end
+
+    with {:ok, text} <- Expressions.compose(selection, render) do
+      prepare(view, {:expression, text}, depth)
+    end
+  end
+
+  @doc "Resolves inputs before invoking the native parser."
+  @spec validate(JJ.reader(), Revset.selection()) :: JJ.result([String.t()])
+  def validate(reader, selection) do
+    with {:ok, view} <- Extension.view(reader, :revset),
+         {:ok, request, _} <- prepare(view, selection),
+         do: Extension.validate(view, :revset, Expressions.expression(request))
   end
 end

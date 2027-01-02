@@ -1,9 +1,47 @@
 # JJ
 
-JJ is a typed Elixir interface to local [Jujutsu](https://docs.jj-vcs.dev/v0.48.0/)
-operations on Git-backed repositories. Capture a view, inspect a revision and
-its conflicts, replay a change, then check exactly which Git refs moved.
-You own the workspace and decide when to write.
+JJ embeds [Jujutsu](https://docs.jj-vcs.dev/v0.48.0/) in Elixir applications
+through Rustler. Give it file bytes, create and review changes, resolve
+conflicts, and exchange Git refs. Local operations use `jj-lib` directly
+without a `jj` or `git` executable.
+
+## Create a change
+
+Start with an absent or empty path owned by your application. This example
+writes the change and its bookmark in one operation. It leaves the working
+files untouched.
+
+```elixir
+{:ok, repo} = JJ.init(path, author: {"Dev", "dev@example.org"})
+{:ok, op} = JJ.Operation.current(repo)
+
+{:ok, change} =
+  JJ.Change.create(repo,
+    parents: [:root],
+    edits: [{:put, "lib/app.ex", "defmodule App, do: :ok\n"}],
+    description: "Start the application",
+    bookmark: "main",
+    expected_operation: op
+  )
+
+{:ok, view} = JJ.Operation.at(repo, change.after_operation)
+JJ.Tree.read_file(view, {:bookmark, "main"}, "lib/app.ex")
+```
+
+The [embedding guide](guides/embedding.md) follows a submission through
+review, recovery and checkout. The [Git guide](guides/git.md) explains
+local exports and optional transport.
+
+| Application task | Public API |
+| --- | --- |
+| Read or stream exact bytes and conflict sides | `JJ.Tree`, `JJ.File`, `JJ.Conflict` |
+| Create changes or publish a multi-step edit | `JJ.Change`, `JJ.Transaction` |
+| Query and page through a frozen graph | `JJ.Revision`, `JJ.Revset`, `JJ.Fileset` |
+| Review hunks, interdiffs and predecessors | `JJ.Diff`, `JJ.Evolution` |
+| Rebase, split, squash, absorb, duplicate, abandon or merge | `JJ.rebase/3`, `JJ.Rewrite` |
+| Compare, undo, restore or reconcile operations | `JJ.Operation` |
+| Inspect, snapshot and check out named workspaces | `JJ.Workspace` |
+| Manage bookmarks, tags, exports and remotes | `JJ.Bookmark`, `JJ.Git.Tag`, `JJ.Git`, `JJ.Git.Remote` |
 
 ## Installation
 
@@ -11,37 +49,48 @@ Add [`jj`](https://hex.pm/packages/jj) to the dependencies in `mix.exs`
 and run `mix deps.get`. The public Elixir namespace is `JJ`.
 
 ```elixir
-{:jj, "~> 0.1.0"}
+{:jj, "~> 0.2.0"}
 ```
 
-Provide the following tools independently of the package.
+Use the exact root of the primary or a named workspace. Both constructors default to `backend: :native`.
 
-| Component | First compatibility tuple |
-| --- | --- |
-| [jj 0.48.0](https://github.com/jj-vcs/jj/releases/tag/v0.48.0) | Tagged build at `7c41378fabc3603d72c4b77fc3ab77cc0aab1412` |
-| [Git 2.56.1](https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz) | SHA-1 object stores |
-| Elixir and Erlang/OTP | 1.20.5 and 29.2 |
-| Hex for packaging | 2.8.0 |
-| [ExCmd](https://github.com/akash-akya/ex_cmd) | 0.18.0, fetched by Mix |
-| Build tools | POSIX C11 compiler named `cc` or selected by `CC` |
+```elixir
+{:ok, repo} = JJ.init(new_path)
+{:ok, same_repo} = JJ.open(repo.root)
+```
 
-Use the primary workspace root. Put the executables on `PATH` or pass
-`executable: jj_path, git_executable: git_path` to `JJ.open/2` or `JJ.init/2`.
-Both verify the exact CLI versions. `JJ.executable/0` only looks up jj on
-`PATH`. Compilation builds a small external adapter for ExCmd in the Mix
-build directory. It never downloads jj or Git or changes global settings.
+Release targets cover macOS and Linux on arm64 and x86-64. Linux requires
+glibc 2.34 or newer.
+At compile time RustlerPrecompiled fetches the native library for the target
+and verifies it against the checksums in the Hex package. The library travels
+with an OTP release. A source checkout builds locally with Cargo, Rust and a
+C toolchain. See [backend setup](guides/backends.md) for source builds and
+CLI-only installations.
 
-The fixture suite has run on macOS 27.2.1 arm64 and Debian trixie arm64
-and x86-64 (emulated). CI targets Ubuntu 24.04 arm64 and x86-64.
-Windows, other jj and Git versions, SHA-256, secondary workspaces and
-detached writes are outside the tested scope. The Hex package includes
-exact versions and checksums in `compatibility.json`. With Mix’s default
-dependency directory, see `deps/jj/compatibility.json`.
+**Upgrading from 0.1** · To keep using the CLI, opt in when opening or
+initializing the workspace. Only that backend accepts `:executable` and
+`:git_executable`. There is no automatic fallback.
+
+```elixir
+JJ.open(path, backend: :cli)
+JJ.init(new_path, backend: :cli, executable: jj_path, git_executable: git_path)
+```
+
+The CLI adapter needs a POSIX C11 compiler at build time and checks for
+[jj 0.48.0](https://github.com/jj-vcs/jj/releases/tag/v0.48.0) and
+[Git 2.56.1](https://www.kernel.org/pub/software/scm/git/git-2.56.1.tar.xz)
+at runtime. `JJ.executable/0` remains a `PATH` lookup for jj.
+Both backends target SHA-1 stores and Jujutsu 0.48.0. Tests use Elixir 1.20.5
+and OTP 29.2. Windows, SHA-256 and detached writes are outside the
+supported scope. Exact versions are in `compatibility.json`. The CLI path
+retains the shared workflow. New native features report
+`:unsupported_capability` on CLI handles. Check `JJ.capabilities(repo)`
+and the [backend matrix](guides/backends.md#capabilities).
 
 ## Read a frozen view
 
 ```elixir
-with {:ok, repo} <- JJ.open(path, executable: jj_path),
+with {:ok, repo} <- JJ.open(path),
      {:ok, op} <- JJ.Operation.current(repo),
      {:ok, view} <- JJ.Operation.at(repo, op),
      {:ok, tip} <- JJ.Revision.resolve(view, {:bookmark, name}),
@@ -50,21 +99,22 @@ with {:ok, repo} <- JJ.open(path, executable: jj_path),
 end
 ```
 
-A live read captures one operation first. Keep a `JJ.View` across related calls,
-including before/after comparisons. Reads exclude dirty working files and
+A live graph read captures one operation first. Keep a `JJ.View` across related calls,
+including before/after comparisons. Graph reads exclude dirty working files and
 avoid automatic head reconciliation and Git ref exchange. Multiple heads yield
-`:divergent_operations`. A pinned read never follows a later head. Local
+`:divergent_operations`. Use `JJ.open(path, on_divergence: :inspect)` and
+`JJ.Operation.heads/1` to inspect them. A pinned read never follows a later head. Local
 operation IDs neither retain objects nor transfer to another repository.
 
 * `JJ.CommitId.parse/1` checks a complete lowercase 40-digit Git ID.
   `JJ.ChangeId.parse/1` checks a complete 32-letter logical ID.
   `JJ.OperationId.parse/2` binds a 128-digit ID to the local repository.
   Parsing checks representation. Resolution checks the object.
-* Use `{:commit, id}`, `{:change, id}` or `{:bookmark, name}`. A local bookmark
+* Use `{:commit, id}`, `{:change, id}`, `{:bookmark, name}` or `{:tag, name}`. A local bookmark
   is literal even if its name resembles a revset or another commit ID.
   A singleton lookup distinguishes missing and ambiguous results.
 * `JJ.Revset.query(view, {:ancestors, {:commit, id}}, limit: 20)` gives a
-  topological page. Check `truncated?`. Direct change or bookmark queries
+  topological page. Pass truncated pages to `JJ.Revset.next(repo, page)`. Direct change or bookmark queries
   can return multiple revisions. Only use `{:expression, text}` with trusted
   jj expressions. It can include hidden revisions.
 * `JJ.Bookmark.list/1` separates local names from remote tracking references.
@@ -116,9 +166,28 @@ orders them by ancestry. Moving an interior commit can rewrite unselected
 children to fill the gap, even if its own parent stays the same.
 `{:root, selector}` includes that revision and its descendants. Merge
 descendants, immutable sources, cycles and divergent sources are rejected.
-Rebase inspects both complete visible graphs and can exceed the record budget.
+Native rebase inspects the destination, selected descendants and the change
+in visibility between operations. CLI rebase inspects both visible graphs.
+A full ref inventory and the required revision rows must fit their budgets.
 
-## Export local bookmarks
+## Export approved targets
+
+Use `JJ.Git.export_selected/2` on native stores to exchange just the
+reviewed names. This example requires `main` to be absent in Git.
+
+```elixir
+JJ.Git.export_selected(repo,
+  bookmarks: %{"main" => change.commit_id},
+  expected_refs: %{"refs/heads/main" => nil},
+  expected_operation: change.after_operation
+)
+```
+
+To fetch or push, opt in with a `JJ.Git.Remote`. Transport uses an
+external Git executable and the process adapter. See the [Git guide](guides/git.md)
+for exact leases, tracking, deletion and partial effects.
+
+### All-bookmark export on either backend
 
 A local set creates or fast-forwards a bookmark. The export covers **all**
 eligible local bookmarks. Use a store with only the intended names.
@@ -156,27 +225,32 @@ with your intended result. A failed export can already have moved some refs.
 
 * `JJ.open/2` never initializes a workspace. `colocate: true` explicitly
   authorizes `JJ.init/2` to create or adopt a Git checkout. Initialization
-  can change files, refs and metadata. Colocated and external non-bare
+  snapshots eligible existing files and can update the Git index, refs and
+  metadata. Colocated and external non-bare
   stores support reads only. A bare store with registered Git worktrees
   is also read-only. `JJ.capabilities/1` reports the probed mode.
+* Both backends isolate user settings. Workspaces with implicit jj
+  repository or workspace configuration are refused with
+  `:unsupported_capability` and `details.reason == :repository_config`.
+  On application-owned stores, `immutable_heads: "review"` adds a trusted
+  revset to the built-in protections. Supply it on every open.
 * Own both stores exclusively for writes. `expected_operation` is an
-  optimistic check across separate commands. The library verifies the
-  resulting parent and writer marker, and never retries or rolls back a
-  mutation. Graph changes can leave the working copy stale.
+  optimistic check. Native writes recheck the parent under jj's operation
+  head lock. CLI writes verify the resulting parent and writer marker.
+  No mutation is retried or rolled back. Graph changes can leave the
+  working copy stale.
 * Set `author: {name, email}` for mutations. The default local identity is
-  `JJ <jj@localhost>`. Rewrites drop signatures. Executables run without a
-  shell, with empty stdin, no pager, isolated user configuration, disabled
-  hooks and Git transport protocols. Only use trusted executables, repository
-  and workspace configuration, objects and files. This is no sandbox.
-* Per-process defaults are `timeout: 15_000` milliseconds, `max_output: 8_388_608`
+  `JJ <jj@localhost>`. Rewrites drop signatures. Use trusted repositories,
+  configuration, objects and files. Native code runs inside the BEAM VM.
+  A fatal native fault can bring down the VM. The optional CLI adapter
+  runs trusted executables in separate processes.
+* Per-request defaults are `timeout: 15_000` milliseconds, `max_output: 8_388_608`
   bytes and `max_diagnostics: 4096` bytes. The record limit is 10,000.
   Streaming has a separate `max_bytes` budget of 1 GiB. Pass `cancel: ref`
   and send `{:jj_cancel, ref}` to the calling process to cancel. The callback
-  runs in that process and must return for it to handle messages.
-* The [ExCmd process API](https://ex-cmd.hexdocs.pm/0.18.0/ExCmd.Process.html)
-  handles command lifecycle and flow control. The external POSIX adapter
-  labels stdout and stderr independently and terminates the child process
-  group on timeout or lost ownership. No daemon or in-VM native code is required.
+  runs in that process and must return for it to handle messages. Native
+  cancellation is cooperative. An in-progress library call can exceed the
+  deadline. One public operation can make several backend requests.
 
 ## Development
 

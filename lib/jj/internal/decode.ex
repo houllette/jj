@@ -4,8 +4,14 @@ defmodule JJ.Internal.Decode do
   alias JJ.{Bookmark, ChangeId, CommitId, OperationId, Revision}
   alias JJ.Internal.Result
 
-  @doc "Decodes newline-terminated JSON records with a strict record budget."
-  @spec records(binary(), pos_integer(), atom(), (map() -> term())) ::
+  @doc "Preserves the unpeeled object and the destination of symbolic Git refs."
+  @spec git_target(String.t(), CommitId.t(), String.t()) :: JJ.Git.Export.target()
+  def git_target("commit", id, ""), do: id
+  def git_target(type, id, ""), do: {:object, type, id.value}
+  def git_target(_, id, sym), do: {:symbolic, sym, id.value}
+
+  @doc "Validates bounded native rows or newline-terminated CLI records."
+  @spec records(binary() | [map()], pos_integer(), atom(), (map() -> term())) ::
           {:ok, list()} | {:error, JJ.Error.t()}
   def records(data, limit, action, decode) do
     decode_lines(data, limit, action, decode, [])
@@ -23,8 +29,13 @@ defmodule JJ.Internal.Decode do
     :unsupported_path_encoding -> Result.error(action, :unsupported_path_encoding, :decode)
   end
 
-  defp decode_lines("", _, _, _, acc), do: {:ok, Enum.reverse(acc)}
+  defp decode_lines(done, _, _, _, acc) when done in ["", []], do: {:ok, Enum.reverse(acc)}
   defp decode_lines(_, 0, action, _, _), do: Result.error(action, :output_limit, :decode)
+
+  defp decode_lines([row | rest], limit, action, decode, acc) do
+    object = Map.new(row, fn {key, value} -> {Atom.to_string(key), value} end)
+    decode_lines(rest, limit - 1, action, decode, [decode.(object) | acc])
+  end
 
   defp decode_lines(data, limit, action, decode, acc) do
     [line, rest] = :binary.split(data, "\n")
@@ -132,7 +143,7 @@ defmodule JJ.Internal.Decode do
   defp side!(value), do: commit!(value)
 
   @doc "Validates a single operation with full scoped IDs and its writer marker."
-  @spec operation(binary(), JJ.Repository.t()) :: {:ok, map()} | {:error, JJ.Error.t()}
+  @spec operation(binary() | [map()], JJ.Repository.t()) :: {:ok, map()} | {:error, JJ.Error.t()}
   def operation(output, repo) do
     decode = fn %{"id" => raw, "user" => user, "parents" => parents}
                 when is_binary(user) and is_list(parents) ->

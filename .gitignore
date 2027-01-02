@@ -21,3 +21,8 @@ erl_crash.dump
 
 # Ignore package tarball (built via "mix hex.build").
 jj-*.tar
+
+# Native build products.
+/native/jj_nif/target/
+/priv/native/
+/priv/jj_exec

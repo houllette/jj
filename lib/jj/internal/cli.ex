@@ -1,6 +1,7 @@
 defmodule JJ.Internal.CLI do
   @moduledoc false
   @behaviour JJ.Internal.Backend
+  @behaviour JJ.Internal.Workspace
 
   alias JJ.Internal.{
     Backend,
@@ -17,10 +18,56 @@ defmodule JJ.Internal.CLI do
   alias JJ.OperationId
 
   @impl true
-  defdelegate open(path, options), to: Workspace
+  def open(path, options), do: Workspace.open(__MODULE__, path, options)
 
   @impl true
-  defdelegate init(path, options), to: Workspace
+  def init(path, options), do: Workspace.init(__MODULE__, path, options)
+
+  @impl true
+  def create(repo, mode, target) do
+    flags =
+      case mode do
+        :internal -> ["--no-colocate", "--object-hash=sha1"]
+        :colocated -> ["--colocate", "--object-hash=sha1"]
+        :adopt -> ["--colocate"]
+        :external -> ["--git-repo=" <> target]
+      end
+
+    Commands.jj(%{repo | root: "/"}, :init, ["git", "init"] ++ flags ++ ["--", repo.root], :init,
+      write: true
+    )
+  end
+
+  @impl true
+  def locate(repo) do
+    with {:ok, root} <- location(repo, "workspace"),
+         {:ok, git_dir} <- location(repo, "git") do
+      {:ok, {root, git_dir}}
+    end
+  end
+
+  defp location(repo, command) do
+    with {:ok, bytes} <- Commands.jj(repo, :root, [command, "root"], :open) do
+      path = String.replace_suffix(bytes, "\n", "")
+
+      if Result.text?(path) and String.starts_with?(path, "/") and bytes == path <> "\n" do
+        {:ok, path}
+      else
+        Result.error(:open, :unsupported_path_encoding, :decode)
+      end
+    end
+  end
+
+  @impl true
+  def git_info(repo) do
+    case Commands.git(repo, ["rev-parse", "--show-object-format", "--is-bare-repository"], :open) do
+      {:ok, "sha1\ntrue\n"} -> {:ok, true}
+      {:ok, "sha1\nfalse\n"} -> {:ok, false}
+      {:ok, _} -> Result.error(:open, :unsupported_capability)
+      {:error, %{category: :command_failed}} -> Result.error(:open, :not_repository)
+      {:error, _} = error -> error
+    end
+  end
 
   @impl true
   defdelegate check_identity(repo), to: Identity, as: :check
@@ -50,7 +97,7 @@ defmodule JJ.Internal.CLI do
   # Check the CLI's authoritative record against the single head observed
   # in this version's simple store. Never ask jj to reconcile several heads.
   defp expected_head(repo, :current) do
-    case File.ls(Path.join(repo.root, ".jj/repo/op_heads/heads")) do
+    case File.ls(Path.join(repo.repo_dir, "op_heads/heads")) do
       {:ok, names} ->
         ids = for name <- names, {:ok, id} <- [OperationId.parse(repo, name)], do: id
 
@@ -75,6 +122,14 @@ defmodule JJ.Internal.CLI do
   defp expected_head(_, %OperationId{} = id), do: {:ok, id}
 
   @impl true
+  def revisions(view, request, {n, offset}) do
+    if n + offset <= view.repository.max_records + 1 do
+      with {:ok, rows} <- revisions(view, request, n + offset), do: {:ok, Enum.drop(rows, offset)}
+    else
+      Result.error(:query, :output_limit, :before)
+    end
+  end
+
   def revisions(view, request, n) do
     with {:ok, bytes} <- Commands.revisions(view, request, n) do
       Decode.records(bytes, n, :query, &Decode.revision!(&1, view.operation))

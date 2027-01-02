@@ -6,6 +6,13 @@ defmodule JJ.EvidenceTest do
   alias JJ.TestFixture, as: F
 
   @moduletag :tmp_dir
+  @moduletag backend: :cli
+  setup {JJ.TestFixture, :use_backend}
+
+  test "a failing Git probe blocks a CLI write", %{tmp_dir: dir} do
+    broken = F.proxy_git(F.repo(dir), "exit 19")
+    assert {:error, %{category: :not_repository, phase: :before}} = JJ.Git.import_refs(broken)
+  end
 
   test "unrecognized stores, missing head metadata, and changed backing identities fail closed",
        %{tmp_dir: dir} do

@@ -3,7 +3,7 @@ defmodule JJ.Internal.ExportRefs do
 
   alias JJ.{Bookmark, CommitId, Conflict, Repository}
   alias JJ.Git.Export
-  alias JJ.Internal.{GitRefs, Graph, Mutation, Result, Selector}
+  alias JJ.Internal.{ExportHead, GitRefs, Graph, Mutation, Result, Selector}
 
   @doc "Checks the entire export set and compares native Git observations after the attempt."
   @spec run(Repository.t(), keyword()) :: JJ.result(Export.t())
@@ -18,8 +18,7 @@ defmodule JJ.Internal.ExportRefs do
       expected =
         Map.merge(snapshot, Map.new(targets, fn {name, id} -> {"refs/heads/" <> name, id} end))
 
-      result = Mutation.execute(view, :export_refs)
-      verify(view, result, snapshot, expected, GitRefs.snapshot(repo))
+      local(view, snapshot, expected, fn -> Mutation.execute(view, :export_refs) end)
     end
   end
 
@@ -72,7 +71,7 @@ defmodule JJ.Internal.ExportRefs do
   end
 
   defp exportable?({name, id}) do
-    Selector.name?(name) and id.value != String.duplicate("0", 40)
+    Selector.name?(name) and name != "HEAD" and id.value != String.duplicate("0", 40)
   end
 
   defp clean(view, bookmarks, targets) do
@@ -101,7 +100,17 @@ defmodule JJ.Internal.ExportRefs do
     )
   end
 
-  defp verify(view, {:ok, final}, before, expected, {:ok, actual}) do
+  @doc "Runs an export on a private bare store and verifies the result."
+  @spec local(JJ.View.t(), map(), map(), (-> JJ.result(JJ.View.t()))) :: JJ.result(Export.t())
+  def local(view, before, expected, write) do
+    result = ExportHead.run(view, before, expected, write)
+    verify(view, result, before, expected, GitRefs.snapshot(view.repository))
+  end
+
+  @doc "Verifies the observed effects of a guarded all-ref or selective export."
+  @spec verify(JJ.View.t(), JJ.result(JJ.View.t()), map(), map(), JJ.result(map())) ::
+          JJ.result(Export.t())
+  def verify(view, {:ok, final}, before, expected, {:ok, actual}) do
     facts = evidence(before, expected, actual)
 
     if actual == expected do
@@ -125,7 +134,7 @@ defmodule JJ.Internal.ExportRefs do
     end
   end
 
-  defp verify(view, {:ok, final}, before, expected, {:error, error}) do
+  def verify(view, {:ok, final}, before, expected, {:error, error}) do
     outcome = if final == view, do: :unknown, else: :applied
 
     {:error,
@@ -140,7 +149,7 @@ defmodule JJ.Internal.ExportRefs do
      }}
   end
 
-  defp verify(_, {:error, error}, before, expected, observed) do
+  def verify(_, {:error, error}, before, expected, observed) do
     facts =
       case observed do
         {:ok, actual} -> evidence(before, expected, actual)

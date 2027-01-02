@@ -1,0 +1,32 @@
+[package]
+name = "jj_nif"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+bstr = "1"
+futures = "0.3.32"
+gix = { version = "=0.90.0", default-features = false }
+jj-frontend = { version = "=0.48.0", features = ["git"] }
+jj-lib = { version = "=0.48.0", features = ["git"] }
+pollster = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rustler = { version = "=0.38.0", features = ["nif_version_2_16"] }
+
+# See vendor/README.md for the single Git configuration change.
+[patch.crates-io]
+jj-git-backend = { path = "vendor/jj-git-backend" }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "debuginfo"

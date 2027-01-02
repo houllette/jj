@@ -1,5 +1,7 @@
 defmodule JJ.RepositoryIdentityTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: true, parameterize: [%{backend: :native}, %{backend: :cli}]
+
+  setup {JJ.TestFixture, :use_backend}
 
   alias JJ.Internal.Identity
   alias JJ.Operation
@@ -27,7 +29,7 @@ defmodule JJ.RepositoryIdentityTest do
 
     assert {:error,
             %{operation: :init, category: :unsafe_destination, phase: :after, outcome: :applied}} =
-             JJ.init(path, F.options(executable: proxy))
+             JJ.init(path, F.options(backend: :cli, executable: proxy))
 
     refute File.exists?(Path.join(path, ".jj/repo/jj-elixir-id"))
     assert {:ok, _} = JJ.open(path, F.options())

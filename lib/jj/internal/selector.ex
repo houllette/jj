@@ -14,7 +14,12 @@ defmodule JJ.Internal.Selector do
     if ChangeId.parse(value) == {:ok, id}, do: :ok, else: invalid()
   end
 
-  def validate({:bookmark, name}), do: if(name?(name), do: :ok, else: invalid())
+  def validate({kind, name}) when kind in [:bookmark, :tag],
+    do: if(name?(name), do: :ok, else: invalid())
+
+  def validate({kind, name, remote}) when kind in [:bookmark, :tag],
+    do: if(name?(name) and name?(remote), do: :ok, else: invalid())
+
   def validate(_), do: invalid()
 
   @doc "Checks a bookmark name against Git reference restrictions."

@@ -41,8 +41,21 @@ defmodule JJ.TestFixture do
     System.get_env("JJ_EXECUTABLE") || System.find_executable("jj") || Path.expand("tmp/tools/jj")
   end
 
+  # Backend choice is local to the ExUnit test process. Real CLI commands
+  # still supply independent Git and jj observations for both parameter sets.
+  def use_backend(%{backend: backend}) do
+    Process.put(__MODULE__, backend)
+    :ok
+  end
+
   def options(extra \\ []) do
-    Keyword.merge([executable: jj_path(), author: {"Fixture", "fixture@example.invalid"}], extra)
+    backend = Keyword.get(extra, :backend, Process.get(__MODULE__, :native))
+    options = [author: {"Fixture", "fixture@example.invalid"}]
+
+    options =
+      if backend == :cli, do: [backend: :cli, executable: jj_path()] ++ options, else: options
+
+    Keyword.merge(options, extra)
   end
 
   # Only test doubles use shell scripts. Real arguments are always forwarded
@@ -95,8 +108,9 @@ defmodule JJ.TestFixture do
   def commit(dir, summary, files, parents \\ []) do
     entries =
       for {name, bytes} <- Enum.sort(files) do
+        {mode, bytes} = if is_tuple(bytes), do: bytes, else: {"100644", bytes}
         blob = object(dir, "blob", bytes)
-        ["100644 ", name, 0, Base.decode16!(blob, case: :lower)]
+        [mode, " ", name, 0, Base.decode16!(blob, case: :lower)]
       end
 
     tree = object(dir, "tree", IO.iodata_to_binary(entries))

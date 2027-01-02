@@ -1,23 +1,39 @@
 # Local examples
 
-Load both modules with `iex -S mix` and the following commands.
+Start with `iex -S mix` in a source checkout. To exercise embedded writes,
+supply an empty or absent path owned by the application.
+
+```elixir
+Code.require_file("examples/embedded.exs")
+{:ok, review} = JJ.Examples.Embedded.submit(path, "defmodule Example, do: :ok\n")
+{review.view.operation, review.entries, review.bytes}
+```
+
+The clean-consumer test also runs this example inside an OTP release with
+no Git, jj, Rust, C compiler or Mix on `PATH`.
+
+## Inspect or replay an existing contribution
+
+The other examples support either backend.
 
 ```elixir
 Code.require_file("examples/history.exs")
 Code.require_file("examples/rewrite.exs")
 ```
 
-Supply a workspace root, a literal bookmark name, and the absolute jj executable.
+Supply a workspace root and a literal bookmark name. Use the optional third
+argument to select the CLI backend.
 
 ```elixir
-JJ.Examples.History.inspect_tip(path, name, executable: jj_path)
+JJ.Examples.History.inspect_tip(path, name)
+JJ.Examples.History.inspect_tip(path, name, backend: :cli, executable: jj_path)
 ```
 
 For a replay, use an exclusively owned disposable repository. Import external
 changes first, inspect all conflicts and unmatched refs, and choose full IDs.
 
 ```elixir
-{:ok, repo} = JJ.open(path, executable: jj_path, author: {name, email})
+{:ok, repo} = JJ.open(path, author: {name, email})
 {:ok, %{conflicts: [], unmatched: []}} = JJ.Git.import_refs(repo)
 {:ok, source} = JJ.CommitId.parse(source_hex)
 {:ok, destination} = JJ.CommitId.parse(destination_hex)

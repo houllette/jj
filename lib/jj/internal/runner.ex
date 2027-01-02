@@ -74,7 +74,7 @@ defmodule JJ.Internal.Runner do
       "GIT_OPTIONAL_LOCKS=0",
       "GIT_NO_LAZY_FETCH=1",
       "GIT_NO_REPLACE_OBJECTS=1",
-      "GIT_ALLOW_PROTOCOL=disabled",
+      "GIT_ALLOW_PROTOCOL=" <> Keyword.get(opts, :protocol, "disabled"),
       adapter,
       Integer.to_string(repo.timeout),
       executable | args

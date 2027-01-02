@@ -5,7 +5,8 @@ defmodule JJ.Error do
   `outcome` concerns the requested mutation. A write that timed out can have
   taken effect. Inspect the operation IDs and Git refs before deciding what to
   do. Diagnostics and details can contain private repository data. Ordinary
-  inspection omits them. No command is automatically retried.
+  inspection omits them. CLI and optional Git transport errors can have an `exit_status`.
+  No mutation is automatically retried.
   """
   @derive {Inspect, only: [:category, :operation, :phase, :exit_status, :outcome]}
   @enforce_keys [:category, :operation, :phase]
@@ -28,8 +29,23 @@ defmodule JJ.Error do
           | :not_repository
           | :unsafe_destination
           | :invalid_options
+          | :invalid_path
+          | :invalid_fileset
+          | :invalid_revset
+          | :missing_path
+          | :conflicted_path
+          | :empty_selection
+          | :dirty_workspace
+          | :stale_workspace
+          | :missing_workspace
+          | :checkout_incomplete
+          | :not_file
+          | :not_conflicted
+          | :immutable_revision
+          | :not_fast_forward
           | :invalid_selector
           | :missing_revision
+          | :ambiguous_operation
           | :ambiguous_revision
           | :stale_operation
           | :divergent_operations

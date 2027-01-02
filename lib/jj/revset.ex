@@ -8,12 +8,23 @@ defmodule JJ.Revset do
   alias JJ.{OperationId, Revision}
 
   @enforce_keys [:operation, :revisions, :truncated?, :order]
-  defstruct @enforce_keys
+  @derive {Inspect, except: [:cursor]}
+  defstruct @enforce_keys ++ [cursor: nil]
 
   @type selection ::
           JJ.selector()
           | :all
           | :root
+          | :none
+          | :working_copy
+          | :bookmarks
+          | :tags
+          | :conflicts
+          | :mutable
+          | :immutable
+          | {:union | :intersection | :difference, selection(), selection()}
+          | {:heads | :roots | :parents | :children, selection()}
+          | {:files, JJ.Fileset.t()}
           | {:ancestors, JJ.selector()}
           | {:descendants, JJ.selector()}
           | {:range, JJ.selector(), JJ.selector()}
@@ -23,7 +34,8 @@ defmodule JJ.Revset do
           operation: OperationId.t(),
           revisions: [Revision.t()],
           truncated?: boolean(),
-          order: order()
+          order: order(),
+          cursor: nil | {OperationId.t(), order(), selection(), pos_integer(), pos_integer()}
         }
 
   @doc """
@@ -44,4 +56,37 @@ defmodule JJ.Revset do
   """
   @spec query(JJ.reader(), selection(), keyword()) :: JJ.result(t())
   defdelegate query(reader, selection, opts \\ []), to: Graph
+
+  @doc """
+  Continues a truncated page at its original operation. The cursor is local
+  to the repository. The CLI must refetch preceding rows within its request
+  budgets. Check `truncated?` before continuing. Treat pages as trusted terms.
+  """
+  @spec next(JJ.Repository.t(), t()) :: JJ.result(t())
+  defdelegate next(repo, page), to: Graph
+
+  @doc "Matches either selection."
+  @spec union(selection(), selection()) :: selection()
+  def union(a, b), do: {:union, a, b}
+
+  @doc "Matches both selections."
+  @spec intersection(selection(), selection()) :: selection()
+  def intersection(a, b), do: {:intersection, a, b}
+
+  @doc "Subtracts the second selection from the first."
+  @spec difference(selection(), selection()) :: selection()
+  def difference(a, b), do: {:difference, a, b}
+
+  @doc "Matches revisions which changed at least one selected file."
+  @spec files(JJ.Fileset.t()) :: selection()
+  def files(spec), do: {:files, spec}
+
+  @doc """
+  Parses a selection and resolves symbols at the pinned operation on native
+  stores. Returns parser warnings on success. An invalid raw expression
+  returns `:invalid_revset` with bounded `error.diagnostics`. Validation
+  does not enumerate results or require a nonempty set.
+  """
+  @spec validate(JJ.reader(), selection()) :: JJ.result([String.t()])
+  defdelegate validate(reader, selection), to: Graph
 end
